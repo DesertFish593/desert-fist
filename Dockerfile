@@ -8,7 +8,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
-
+RUN find /app -mindepth 1 -delete
 RUN composer create-project laravel/laravel:^13.0 /app --no-interaction
 WORKDIR /app
 RUN composer require laravel/breeze:^2.4 --dev && php artisan breeze:install blade --no-interaction
