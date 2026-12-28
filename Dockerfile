@@ -114,6 +114,132 @@ if ($app->status === 'Approved') {
 </div>
 <div class="card"><p>Save this page link. It is private: do not share it.</p><a href="{{ route('public-apply.status',['token'=>$app->tracking_token]) }}">Refresh</a></div></body></html>
 BLADE
+COPY <<'BLADE' /app/resources/views/disbursements.blade.php
+@extends('layouts.app') @section('title','Disbursement') @section('content')
+<h1 class="text-2xl font-bold mb-4">Waiting for disbursement</h1>
+@forelse(\App\Models\Loan::with('client')->where('status','Approved')->latest()->get() as $loan)
+<div class="card p-4 mb-3"><b>{{ $loan->loan_no }}</b> · {{ $loan->client->full_name ?? '' }} · KES {{ number_format($loan->principal,2) }}<br><a class="underline" href="{{ route('loans.show',$loan) }}">Open and disburse</a></div>
+@empty
+<p>No approved loans are waiting.</p>
+@endforelse
+@endsection
+BLADE
+COPY <<'PHPFILE' /tmp/patch3.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch3 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+file_put_contents('routes/web.php',<<<'A'
+Route::get('/disbursements', function(){ return view('disbursements'); })->middleware(['auth','verified','role:Admin,Manager,Cashier'])->name('disbursements.index');
+A,FILE_APPEND);
+sub('resources/views/layouts/app.blade.php',<<<'A'
+['loans.index','Loans'],
+A,<<<'A'
+['loans.index','Loans'],['disbursements.index','Disbursement'],
+A);
+$v='resources/views/public-apply-status.blade.php';
+sub($v,'<div class="card"><h2>My loans</h2>',<<<'A'
+<div class="card"><h2>My profile</h2><p>Name: {{ $app->full_name }}<br>Phone: {{ $app->phone }}<br>ID: ****{{ substr($app->id_number,-4) }}<br>Employer: {{ $app->employer ?? '-' }}<br>PF number: {{ $app->pf_number ?? '-' }}<br>Purpose: {{ $app->purpose }}</p></div>
+<div class="card"><h2>My loans</h2>
+A);
+sub($v,'@empty',<<<'A'
+@foreach($loan->repayments as $p)
+<p>Paid KES {{ number_format($p->amount,2) }} on {{ \Carbon\Carbon::parse($p->paid_at)->format('d M Y') }}</p>
+@endforeach
+@empty
+A);
+sub($v,'</body>','<script>try{localStorage.setItem("myDashboard",location.pathname)}catch(e){}</script></body>');
+sub('resources/views/public-apply.blade.php','</body>','<script>try{var p=localStorage.getItem("myDashboard");if(p&&p.indexOf("/application-status/")===0){var a=document.createElement("a");a.href=p;a.textContent="Go to My Dashboard";a.style.cssText="display:block;text-align:center;padding:14px;margin:8px;background:#146c3c;color:#fff;border-radius:10px";document.body.prepend(a)}}catch(e){}</script></body>');
+PHPFILE
+RUN php /tmp/patch3.php && php -l routes/web.php
+COPY <<'BLADE' /app/resources/views/closed.blade.php
+@extends('layouts.app') @section('title','Closed Accounts') @section('content')
+<h1 class="text-2xl font-bold mb-4">Closed accounts</h1>
+@forelse(\App\Models\Loan::with('client')->whereIn('status',['Completed','Rejected'])->latest('updated_at')->get() as $loan)
+<div class="card p-4 mb-3"><b>{{ $loan->loan_no }}</b> · {{ $loan->client->full_name ?? '' }} · KES {{ number_format($loan->principal,2) }}<br>{{ $loan->status === 'Completed' ? 'Paid and closed' : ($loan->rejection_reason ?? 'Rejected') }}<br><a class="underline" href="{{ route('loans.show',$loan) }}">View</a></div>
+@empty
+<p>No closed accounts yet.</p>
+@endforelse
+@endsection
+BLADE
+COPY <<'PHPFILE' /tmp/patch4.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch4 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+file_put_contents('routes/web.php',<<<'A'
+Route::get('/closed-accounts', function(){ return view('closed'); })->middleware(['auth','verified'])->name('closed.index');
+Route::post('/loans/{loan}/cancel', function(\Illuminate\Http\Request $r, \App\Models\Loan $loan){ abort_unless(in_array($loan->status,['Pending','Approved']),422,'Only loans not yet disbursed can be cancelled.'); $d=$r->validate(['reason'=>'required|string|max:300']); $loan->forceFill(['status'=>'Rejected','rejection_reason'=>'Cancelled by '.$r->user()->name.': '.$d['reason']])->save(); return back()->with('success','Loan cancelled.'); })->middleware(['auth','verified','role:Admin,Manager'])->name('loans.cancel');
+A,FILE_APPEND);
+sub('resources/views/layouts/app.blade.php',<<<'A'
+['loans.index','Loans'],
+A,<<<'A'
+['loans.index','Loans'],['closed.index','Closed Accounts'],
+A);
+sub('resources/views/loans/show.blade.php','@endsection',<<<'A'
+@if(in_array($loan->status,['Pending','Approved']) && auth()->user()->hasRole('Admin','Manager'))
+<form method="POST" action="{{ route('loans.cancel',$loan) }}" class="flex gap-2 mt-4">@csrf <input name="reason" required placeholder="Reason for cancelling" class="border rounded-lg p-2"><button class="bg-blue-700 text-white px-4 py-2 rounded-lg">Cancel loan</button></form>
+@endif
+@endsection
+A);
+PHPFILE
+RUN php /tmp/patch4.php && php -l routes/web.php
+COPY <<'PHPFILE' /app/database/migrations/2026_12_28_000001_create_tickets_table.php
+<?php
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+return new class extends Migration {
+ public function up(): void { Schema::create('tickets', function (Blueprint $t) { $t->id(); $t->unsignedBigInteger('application_id')->index(); $t->string('message', 500); $t->string('status', 20)->default('Open'); $t->timestamps(); }); }
+ public function down(): void { Schema::dropIfExists('tickets'); }
+};
+PHPFILE
+COPY <<'BLADE' /app/resources/views/tickets.blade.php
+@extends('layouts.app') @section('title','Tickets') @section('content')
+<h1 class="text-2xl font-bold mb-4">Client tickets</h1>
+@forelse(\Illuminate\Support\Facades\DB::table('tickets')->join('public_loan_applications','public_loan_applications.id','=','tickets.application_id')->select('tickets.*','public_loan_applications.full_name','public_loan_applications.phone')->latest('tickets.id')->get() as $t)
+<div class="card p-4 mb-3"><b>{{ $t->full_name }}</b> · {{ $t->phone }} · {{ $t->status }}<p>{{ $t->message }}</p>
+@if($t->status === 'Open')
+<form method="POST" action="{{ route('tickets.close',$t->id) }}">@csrf <button class="bg-blue-700 text-white px-4 py-2 rounded-lg">Mark resolved</button></form>
+@endif
+</div>
+@empty
+<p>No tickets.</p>
+@endforelse
+@endsection
+BLADE
+COPY <<'PHPFILE' /tmp/patch5.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch5 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+file_put_contents('routes/web.php',<<<'A'
+Route::post('/application-status/{token}/ticket', function(\Illuminate\Http\Request $r, $token){ $app=\App\Models\PublicLoanApplication::where('tracking_token',$token)->firstOrFail(); $d=$r->validate(['message'=>'required|string|max:500']); \Illuminate\Support\Facades\DB::table('tickets')->insert(['application_id'=>$app->id,'message'=>$d['message'],'created_at'=>now(),'updated_at'=>now()]); return back(); })->middleware('throttle:5,1')->name('tickets.store');
+Route::get('/tickets', function(){ return view('tickets'); })->middleware(['auth','verified','role:Admin,Manager'])->name('tickets.index');
+Route::post('/tickets/{id}/close', function($id){ \Illuminate\Support\Facades\DB::table('tickets')->where('id',$id)->update(['status'=>'Resolved','updated_at'=>now()]); return back(); })->middleware(['auth','verified','role:Admin,Manager'])->name('tickets.close');
+Route::post('/loans/{loan}/penalty', function(\Illuminate\Http\Request $r, \App\Models\Loan $loan){ abort_unless(in_array($loan->status,['Active','Defaulted']),422,'Penalty applies to disbursed loans only.'); $d=$r->validate(['amount'=>'required|numeric|min:1|max:'.max(1,round($loan->balance*0.05,2))]); $row=$loan->schedule()->orderByDesc('due_date')->firstOrFail(); $row->penalty+=$d['amount']; $row->save(); $loan->total_payable+=$d['amount']; $loan->balance+=$d['amount']; $loan->save(); return back()->with('success','Penalty added.'); })->middleware(['auth','verified','role:Admin,Manager'])->name('loans.penalty');
+A,FILE_APPEND);
+sub('resources/views/layouts/app.blade.php',<<<'A'
+['loans.index','Loans'],
+A,<<<'A'
+['loans.index','Loans'],['tickets.index','Tickets'],
+A);
+sub('resources/views/loans/show.blade.php','@endsection',<<<'A'
+@if(in_array($loan->status,['Active','Defaulted']) && auth()->user()->hasRole('Admin','Manager'))
+<form method="POST" action="{{ route('loans.penalty',$loan) }}" class="flex gap-2 mt-4">@csrf <input name="amount" type="number" step=".01" required placeholder="Penalty (max 5% of balance)" class="border rounded-lg p-2"><button class="bg-red-700 text-white px-4 py-2 rounded-lg">Apply penalty</button></form>
+@endif
+@endsection
+A);
+sub('resources/views/clients/show.blade.php','<div class="flex justify-between mt-6 mb-3">',<<<'A'
+@if(auth()->user()->hasRole('Admin','Manager') && ! $client->is_blacklisted)
+<form method="POST" action="{{ route('clients.blacklist',$client) }}" class="flex gap-2 mt-4">@csrf <input name="blacklist_reason" required placeholder="Reason" class="border rounded-lg p-2"><button class="bg-red-700 text-white px-4 py-2 rounded-lg">Blacklist client</button></form>
+@endif
+<div class="flex justify-between mt-6 mb-3">
+A);
+sub('resources/views/public-apply-status.blade.php','<div class="card"><p>Save this page link.',<<<'A'
+<div class="card"><h2>Raise a ticket</h2><form method="POST" action="{{ route('tickets.store',$app->tracking_token) }}">@csrf <textarea name="message" required maxlength="500" rows="3" style="width:100%"></textarea><br><button>Send ticket</button></form>
+@foreach(\Illuminate\Support\Facades\DB::table('tickets')->where('application_id',$app->id)->latest('id')->get() as $t)
+<p>{{ $t->message }} ({{ $t->status }})</p>
+@endforeach
+</div>
+<div class="card"><p>Save this page link.
+A);
+PHPFILE
+RUN php /tmp/patch5.php && php -l routes/web.php
 RUN find /app/resources/views -name '*.blade.php' -exec sed -i -e 's/@endif@/@endif @/g' -e 's/@endforeach@/@endforeach @/g' -e 's/@else@/@else @/g' {} +
 RUN php artisan view:cache && for f in storage/framework/views/*.php; do php -l "$f" > /dev/null || exit 1; done && php artisan view:clear
 
