@@ -295,6 +295,36 @@ sub('resources/views/clients/show.blade.php','<div class="flex justify-between m
 A);
 PHPFILE
 RUN php /tmp/patch6.php && php -l routes/web.php
+COPY <<'PHPFILE' /tmp/patch7.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch7 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+$v='resources/views/clients/show.blade.php';
+sub($v,'<div class="card p-4 mt-4 overflow-x-auto"><h2 class="font-bold mb-2">Accounts summary</h2>',<<<'A'
+@php $accs = \App\Models\Loan::with('repayments')->where('client_id',$client->id)->latest()->get(); @endphp
+<div class="flex flex-wrap gap-2 mt-4"><a href="#overview" class="border rounded-lg px-3 py-2 bg-white font-bold">Overview</a>
+@foreach($accs->whereNotIn('status',['Completed','Rejected']) as $a)
+<a href="{{ route('loans.show',$a) }}" class="border rounded-lg px-3 py-2 bg-white">{{ $a->loan_no }} · {{ $a->status }}</a>
+@endforeach
+<a href="#closed" class="border rounded-lg px-3 py-2 bg-white">Closed accounts ({{ $accs->whereIn('status',['Completed','Rejected'])->count() }})</a></div>
+<div class="card p-4 mt-4" id="overview"><h2 class="font-bold mb-2">General</h2><p>ID: {{ $client->id_number }}<br>Phone: {{ $client->phone }}<br>Created: {{ optional($client->created_at)->format('d-m-Y H:i') }}<br>State: {{ $client->is_blacklisted ? 'Blacklisted' : 'Active' }}</p></div>
+<div class="card p-4 mt-4" id="closed"><h2 class="font-bold mb-2">Closed accounts</h2>
+@forelse($accs->whereIn('status',['Completed','Rejected']) as $a)
+<p><a class="underline" href="{{ route('loans.show',$a) }}">{{ $a->loan_no }}</a> · {{ $a->status }} · KES {{ number_format($a->principal,2) }}</p>
+@empty
+<p>None.</p>
+@endforelse
+</div>
+<div class="card p-4 mt-4"><h2 class="font-bold mb-2">Latest payments</h2>
+@forelse($accs->flatMap->repayments->sortByDesc('paid_at')->take(10) as $p)
+<p>KES {{ number_format($p->amount,2) }} on {{ \Carbon\Carbon::parse($p->paid_at)->format('d-m-Y') }} ({{ $p->transaction_code }})</p>
+@empty
+<p>No payments yet.</p>
+@endforelse
+</div>
+<div class="card p-4 mt-4 overflow-x-auto"><h2 class="font-bold mb-2">Accounts summary</h2>
+A);
+PHPFILE
+RUN php /tmp/patch7.php
 RUN find /app/resources/views -name '*.blade.php' -exec sed -i -e 's/@endif@/@endif @/g' -e 's/@endforeach@/@endforeach @/g' -e 's/@else@/@else @/g' {} +
 RUN php artisan view:cache && for f in storage/framework/views/*.php; do php -l "$f" > /dev/null || exit 1; done && php artisan view:clear
 
