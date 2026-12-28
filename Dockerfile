@@ -114,6 +114,7 @@ if ($app->status === 'Approved') {
 </div>
 <div class="card"><p>Save this page link. It is private: do not share it.</p><a href="{{ route('public-apply.status',['token'=>$app->tracking_token]) }}">Refresh</a></div></body></html>
 BLADE
+RUN find /app/resources/views -name '*.blade.php' -exec sed -i -e 's/@endif@/@endif @/g' -e 's/@endforeach@/@endforeach @/g' -e 's/@else@/@else @/g' {} +
 RUN php artisan view:cache && for f in storage/framework/views/*.php; do php -l "$f" > /dev/null || exit 1; done && php artisan view:clear
 
 COPY <<'EOF' app/Http/Middleware/EnsureActive.php
