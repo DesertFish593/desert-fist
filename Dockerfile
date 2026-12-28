@@ -325,6 +325,19 @@ sub($v,'<div class="card p-4 mt-4 overflow-x-auto"><h2 class="font-bold mb-2">Ac
 A);
 PHPFILE
 RUN php /tmp/patch7.php
+COPY <<'PHPFILE' /tmp/patch8.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch8 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+foreach(array_merge(glob('resources/views/*.blade.php'),glob('resources/views/*/*.blade.php')) as $f){$s=file_get_contents($f);file_put_contents($f,str_replace([' Microfinance',' MICROFINANCE','MICROFINANCE','Microfinance'],'',$s));}
+sub('resources/views/clients/create.blade.php',<<<'A'
+,'monthly_salary'=>'Monthly salary (KES)'
+A,'');
+sub('resources/views/clients/show.blade.php','<div class="flex justify-between mt-6 mb-3">',<<<'A'
+<div class="mt-4"><a class="inline-block bg-blue-700 text-white px-4 py-2 rounded-lg" href="{{ route('loans.create') }}">Book loan</a></div>
+<div class="flex justify-between mt-6 mb-3">
+A);
+PHPFILE
+RUN php /tmp/patch8.php
 RUN find /app/resources/views -name '*.blade.php' -exec sed -i -e 's/@endif@/@endif @/g' -e 's/@endforeach@/@endforeach @/g' -e 's/@else@/@else @/g' {} +
 RUN php artisan view:cache && for f in storage/framework/views/*.php; do php -l "$f" > /dev/null || exit 1; done && php artisan view:clear
 
