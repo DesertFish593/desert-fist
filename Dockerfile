@@ -114,6 +114,42 @@ if ($app->status === 'Approved') {
 </div>
 <div class="card"><p>Save this page link. It is private: do not share it.</p><a href="{{ route('public-apply.status',['token'=>$app->tracking_token]) }}">Refresh</a></div></body></html>
 BLADE
+COPY <<'BLADE' /app/resources/views/disbursements.blade.php
+@extends('layouts.app') @section('title','Disbursement') @section('content')
+<h1 class="text-2xl font-bold mb-4">Waiting for disbursement</h1>
+@forelse(\App\Models\Loan::with('client')->where('status','Approved')->latest()->get() as $loan)
+<div class="card p-4 mb-3"><b>{{ $loan->loan_no }}</b> · {{ $loan->client->full_name ?? '' }} · KES {{ number_format($loan->principal,2) }}<br><a class="underline" href="{{ route('loans.show',$loan) }}">Open and disburse</a></div>
+@empty
+<p>No approved loans are waiting.</p>
+@endforelse
+@endsection
+BLADE
+COPY <<'PHPFILE' /tmp/patch3.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch3 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+file_put_contents('routes/web.php',<<<'A'
+Route::get('/disbursements', function(){ return view('disbursements'); })->middleware(['auth','verified','role:Admin,Manager,Cashier'])->name('disbursements.index');
+A,FILE_APPEND);
+sub('resources/views/layouts/app.blade.php',<<<'A'
+['loans.index','Loans'],
+A,<<<'A'
+['loans.index','Loans'],['disbursements.index','Disbursement'],
+A);
+$v='resources/views/public-apply-status.blade.php';
+sub($v,'<div class="card"><h2>My loans</h2>',<<<'A'
+<div class="card"><h2>My profile</h2><p>Name: {{ $app->full_name }}<br>Phone: {{ $app->phone }}<br>ID: ****{{ substr($app->id_number,-4) }}<br>Employer: {{ $app->employer ?? '-' }}<br>PF number: {{ $app->pf_number ?? '-' }}<br>Purpose: {{ $app->purpose }}</p></div>
+<div class="card"><h2>My loans</h2>
+A);
+sub($v,'@empty',<<<'A'
+@foreach($loan->repayments as $p)
+<p>Paid KES {{ number_format($p->amount,2) }} on {{ \Carbon\Carbon::parse($p->paid_at)->format('d M Y') }}</p>
+@endforeach
+@empty
+A);
+sub($v,'</body>','<script>try{localStorage.setItem("myDashboard",location.pathname)}catch(e){}</script></body>');
+sub('resources/views/public-apply.blade.php','</body>','<script>try{var p=localStorage.getItem("myDashboard");if(p&&p.indexOf("/application-status/")===0){var a=document.createElement("a");a.href=p;a.textContent="Go to My Dashboard";a.style.cssText="display:block;text-align:center;padding:14px;margin:8px;background:#146c3c;color:#fff;border-radius:10px";document.body.prepend(a)}}catch(e){}</script></body>');
+PHPFILE
+RUN php /tmp/patch3.php && php -l routes/web.php
 RUN find /app/resources/views -name '*.blade.php' -exec sed -i -e 's/@endif@/@endif @/g' -e 's/@endforeach@/@endforeach @/g' -e 's/@else@/@else @/g' {} +
 RUN php artisan view:cache && for f in storage/framework/views/*.php; do php -l "$f" > /dev/null || exit 1; done && php artisan view:clear
 
