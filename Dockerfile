@@ -150,6 +150,36 @@ sub($v,'</body>','<script>try{localStorage.setItem("myDashboard",location.pathna
 sub('resources/views/public-apply.blade.php','</body>','<script>try{var p=localStorage.getItem("myDashboard");if(p&&p.indexOf("/application-status/")===0){var a=document.createElement("a");a.href=p;a.textContent="Go to My Dashboard";a.style.cssText="display:block;text-align:center;padding:14px;margin:8px;background:#146c3c;color:#fff;border-radius:10px";document.body.prepend(a)}}catch(e){}</script></body>');
 PHPFILE
 RUN php /tmp/patch3.php && php -l routes/web.php
+COPY <<'BLADE' /app/resources/views/closed.blade.php
+@extends('layouts.app') @section('title','Closed Accounts') @section('content')
+<h1 class="text-2xl font-bold mb-4">Closed accounts</h1>
+@forelse(\App\Models\Loan::with('client')->whereIn('status',['Completed','Rejected'])->latest('updated_at')->get() as $loan)
+<div class="card p-4 mb-3"><b>{{ $loan->loan_no }}</b> · {{ $loan->client->full_name ?? '' }} · KES {{ number_format($loan->principal,2) }}<br>{{ $loan->status === 'Completed' ? 'Paid and closed' : ($loan->rejection_reason ?? 'Rejected') }}<br><a class="underline" href="{{ route('loans.show',$loan) }}">View</a></div>
+@empty
+<p>No closed accounts yet.</p>
+@endforelse
+@endsection
+BLADE
+COPY <<'PHPFILE' /tmp/patch4.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch4 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+file_put_contents('routes/web.php',<<<'A'
+Route::get('/closed-accounts', function(){ return view('closed'); })->middleware(['auth','verified'])->name('closed.index');
+Route::post('/loans/{loan}/cancel', function(\Illuminate\Http\Request $r, \App\Models\Loan $loan){ abort_unless(in_array($loan->status,['Pending','Approved']),422,'Only loans not yet disbursed can be cancelled.'); $d=$r->validate(['reason'=>'required|string|max:300']); $loan->forceFill(['status'=>'Rejected','rejection_reason'=>'Cancelled by '.$r->user()->name.': '.$d['reason']])->save(); return back()->with('success','Loan cancelled.'); })->middleware(['auth','verified','role:Admin,Manager'])->name('loans.cancel');
+A,FILE_APPEND);
+sub('resources/views/layouts/app.blade.php',<<<'A'
+['loans.index','Loans'],
+A,<<<'A'
+['loans.index','Loans'],['closed.index','Closed Accounts'],
+A);
+sub('resources/views/loans/show.blade.php','@endsection',<<<'A'
+@if(in_array($loan->status,['Pending','Approved']) && auth()->user()->hasRole('Admin','Manager'))
+<form method="POST" action="{{ route('loans.cancel',$loan) }}" class="flex gap-2 mt-4">@csrf <input name="reason" required placeholder="Reason for cancelling" class="border rounded-lg p-2"><button class="bg-blue-700 text-white px-4 py-2 rounded-lg">Cancel loan</button></form>
+@endif
+@endsection
+A);
+PHPFILE
+RUN php /tmp/patch4.php && php -l routes/web.php
 RUN find /app/resources/views -name '*.blade.php' -exec sed -i -e 's/@endif@/@endif @/g' -e 's/@endforeach@/@endforeach @/g' -e 's/@else@/@else @/g' {} +
 RUN php artisan view:cache && for f in storage/framework/views/*.php; do php -l "$f" > /dev/null || exit 1; done && php artisan view:clear
 
