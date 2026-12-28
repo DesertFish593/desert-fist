@@ -88,6 +88,33 @@ sub('resources/views/public-apply.blade.php','Repayment period (months)','10% in
 foreach(array_merge(glob('resources/views/*.blade.php'),glob('resources/views/*/*.blade.php')) as $f){$s=file_get_contents($f);$s=str_replace(["@yield('title','Desert Fist') | Desert Fist",'Desert Fist','DESERT FIST'],["@yield('title','Home') | {{ config('app.name') }}","{{ config('app.name') }}","{{ config('app.name') }}"],$s);file_put_contents($f,$s);}
 EOF
 RUN php /tmp/patch2.php && for f in app/Http/Controllers/*.php app/Services/*.php app/Console/Commands/*.php routes/web.php; do php -l "$f" > /dev/null || exit 1; done
+COPY <<'BLADE' /app/resources/views/public-apply-status.blade.php
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Dashboard | {{ config('app.name') }}</title><style>body{font:16px Arial;background:#d6effc;color:#14283a;margin:0;padding:14px}.card{max-width:620px;margin:0 auto 14px;background:#fff;padding:20px;border-radius:14px;border-left:6px solid #ffc247}h1,h2{color:#c21f68}.big{font-size:22px;font-weight:bold;color:#146c3c}a{color:#146c3c}</style></head><body>
+@php
+$loans = collect();
+if ($app->status === 'Approved') {
+ $loans = \App\Models\Loan::whereHas('client', function ($q) use ($app) { $q->where('id_number', $app->id_number)->where('phone', $app->phone); })->where('created_at', '>=', $app->created_at)->latest()->get();
+}
+@endphp
+<div class="card"><h1>{{ config('app.name') }}</h1><h2>My Dashboard</h2><p>Welcome, {{ $app->full_name }}</p><p>Application: <b>{{ $app->application_no }}</b></p><p>Amount requested: KES {{ number_format($app->amount_requested,2) }}</p><p>Status:</p><div class="big">{{ $app->status }}</div>
+@if($app->admin_note)
+<p>Note: {{ $app->admin_note }}</p>
+@endif
+</div>
+<div class="card"><h2>My loans</h2>
+@forelse($loans as $loan)
+<p><b>{{ $loan->loan_no }}</b>: {{ $loan->status }}<br>Borrowed: KES {{ number_format($loan->principal,2) }}<br>Total to repay: KES {{ number_format($loan->total_payable,2) }}<br>Balance: <span class="big">KES {{ number_format($loan->balance,2) }}</span>
+@if($loan->status === 'Active' || $loan->status === 'Defaulted')
+<br>Due date: {{ \Carbon\Carbon::parse($loan->first_due_date)->format('d M Y') }}
+@endif
+</p>
+@empty
+<p>No loan to show yet.</p>
+@endforelse
+</div>
+<div class="card"><p>Save this page link. It is private: do not share it.</p><a href="{{ route('public-apply.status',['token'=>$app->tracking_token]) }}">Refresh</a></div></body></html>
+BLADE
+RUN php artisan view:cache && for f in storage/framework/views/*.php; do php -l "$f" > /dev/null || exit 1; done && php artisan view:clear
 
 COPY <<'EOF' app/Http/Middleware/EnsureActive.php
 <?php
