@@ -240,6 +240,61 @@ sub('resources/views/public-apply-status.blade.php','<div class="card"><p>Save t
 A);
 PHPFILE
 RUN php /tmp/patch5.php && php -l routes/web.php
+COPY <<'PHPFILE' /app/database/migrations/2026_12_28_000002_admin_username.php
+<?php
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Support\Facades\DB;
+return new class extends Migration {
+ public function up(): void { if (! DB::table('users')->where('email','J.Maina')->exists()) DB::table('users')->where('email','admin@desertfist.local')->update(['email'=>'J.Maina']); }
+ public function down(): void {}
+};
+PHPFILE
+COPY <<'BLADE' /app/resources/views/my-password.blade.php
+@extends('layouts.app') @section('title','My Password') @section('content')
+<h1 class="text-2xl font-bold mb-4">Change my password</h1>
+@if($errors->any())
+<p class="text-red-700">{{ $errors->first() }}</p>
+@endif
+<form method="POST" action="{{ route('mypassword.update') }}" class="card p-4 grid gap-2 max-w-md">@csrf
+<input type="password" name="current_password" required placeholder="Current password" class="border rounded-lg p-2">
+<input type="password" name="password" required placeholder="New password (12+ characters)" class="border rounded-lg p-2">
+<input type="password" name="password_confirmation" required placeholder="Repeat new password" class="border rounded-lg p-2">
+<button class="bg-blue-700 text-white px-4 py-2 rounded-lg">Save</button></form>
+@endsection
+BLADE
+COPY <<'PHPFILE' /tmp/patch6.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch6 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+sub('database/seeders/DatabaseSeeder.php','admin@desertfist.local','J.Maina');
+sub('app/Http/Requests/Auth/LoginRequest.php',<<<'A'
+'email' => ['required', 'string', 'email'],
+A,<<<'A'
+'email' => ['required', 'string'],
+A);
+sub('resources/views/auth/login.blade.php','type="email"','type="text"');
+sub('resources/views/auth/login.blade.php',"__('Email')","__('Username')");
+file_put_contents('routes/web.php',<<<'A'
+Route::get('/my-password', function(){ return view('my-password'); })->middleware(['auth'])->name('mypassword.edit');
+Route::post('/my-password', function(\Illuminate\Http\Request $r){ $d=$r->validate(['current_password'=>'required|current_password','password'=>'required|string|min:12|confirmed']); $r->user()->forceFill(['password'=>\Illuminate\Support\Facades\Hash::make($d['password'])])->save(); return back()->with('success','Password changed.'); })->middleware(['auth','throttle:6,1'])->name('mypassword.update');
+A,FILE_APPEND);
+sub('resources/views/layouts/app.blade.php',<<<'A'
+['loans.index','Loans'],
+A,<<<'A'
+['loans.index','Loans'],['mypassword.edit','My Password'],
+A);
+$css='<style>body{background:#eef5fb!important}.card{border-radius:12px!important;box-shadow:0 2px 10px rgba(15,60,100,.10)!important;border-top:3px solid #0f766e}h1,h2{color:#0b3b5c}input,select,textarea{border-radius:8px!important}button{border-radius:8px}</style></head>';
+sub('resources/views/layouts/app.blade.php','</head>',$css);
+sub('resources/views/layouts/guest.blade.php','</head>','<style>body,body>div{background:linear-gradient(160deg,#0b3b5c,#0f766e)!important}body>div>div:last-child{background:#fff!important;border-radius:16px!important;box-shadow:0 12px 30px rgba(0,0,0,.3)}button{background:#0f766e!important}</style></head>');
+sub('resources/views/clients/show.blade.php','<div class="flex justify-between mt-6 mb-3">',<<<'A'
+<div class="card p-4 mt-4 overflow-x-auto"><h2 class="font-bold mb-2">Accounts summary</h2><table class="w-full text-sm"><tr class="text-left"><th class="p-2">Account</th><th class="p-2">State</th><th class="p-2">Balance</th></tr>
+@foreach(\App\Models\Loan::where('client_id',$client->id)->latest()->get() as $acc)
+<tr class="border-t"><td class="p-2"><a class="underline" href="{{ route('loans.show',$acc) }}">{{ $acc->loan_no }}</a></td><td class="p-2">{{ $acc->status }}</td><td class="p-2">KES {{ number_format($acc->balance,2) }}</td></tr>
+@endforeach
+</table></div>
+<div class="flex justify-between mt-6 mb-3">
+A);
+PHPFILE
+RUN php /tmp/patch6.php && php -l routes/web.php
 RUN find /app/resources/views -name '*.blade.php' -exec sed -i -e 's/@endif@/@endif @/g' -e 's/@endforeach@/@endforeach @/g' -e 's/@else@/@else @/g' {} +
 RUN php artisan view:cache && for f in storage/framework/views/*.php; do php -l "$f" > /dev/null || exit 1; done && php artisan view:clear
 
