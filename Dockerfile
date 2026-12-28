@@ -29,6 +29,65 @@ sub($l, '$d=$r->validate([\'rejection_reason\'', 'abort_unless($loan->status===\
 sub('database/seeders/DatabaseSeeder.php', "Hash::make('ChangeMe123!')", "Hash::make((string)getenv('ADMIN_PASSWORD'))");
 EOF
 RUN php /tmp/fix.php
+COPY <<'EOF' /tmp/patch2.php
+<?php
+function sub($f,$a,$b){$s=file_get_contents($f);if(strpos($s,$a)===false){fwrite(STDERR,"patch2 failed: $f $a\n");exit(1);}file_put_contents($f,str_replace($a,$b,$s));}
+$L='app/Http/Controllers/LoanController.php';
+sub($L,<<<'A'
+'period_months'=>'required|integer|min:1','first_due_date'=>'required|date',
+A,'');
+sub($L,<<<'A'
+abort_if($client->is_blacklisted,422,'Blacklisted client cannot apply.');
+A,<<<'A'
+abort_if($client->is_blacklisted,422,'You have been blacklisted. Request whitelisting.'); $d['period_months']=1; $d['first_due_date']=now()->addDays(30)->toDateString();
+A);
+sub($L,<<<'A'
+abort_if($d['period_months']<$type->period_min_months||$d['period_months']>$type->period_max_months,422,'Period is outside configured limits.');
+A,'');
+sub($L,<<<'A'
+$calc->totals($d['principal'],$type->interest_rate,$d['period_months'],$type->interest_method)
+A,<<<'A'
+$calc->totals($d['principal'],10,1,'flat')
+A);
+sub($L,<<<'A'
+'interest_rate'=>$type->interest_rate,'interest_method'=>$type->interest_method,
+A,<<<'A'
+'interest_rate'=>10,'interest_method'=>'flat',
+A);
+sub($L,<<<'A'
+'late_penalty_rate'=>$type->late_penalty_rate,'grace_period_days'=>$type->grace_period_days,
+A,<<<'A'
+'late_penalty_rate'=>5,'grace_period_days'=>3,
+A);
+sub('app/Http/Controllers/TransactionController.php',<<<'A'
+if(!$loan->schedule()->exists())$calc->buildSchedule($loan);
+A,<<<'A'
+if(!$loan->schedule()->exists()){$loan->update(['first_due_date'=>\Carbon\Carbon::parse($d['disbursed_at'])->addDays(30)->toDateString()]);$calc->buildSchedule($loan);}
+A);
+sub('app/Console/Commands/UpdateLoanPenalties.php',<<<'A'
+$row->status='Overdue'; $row->save();
+A,<<<'A'
+$row->status='Overdue'; $row->save(); $loan->total_payable+=$penalty; $loan->balance+=$penalty;
+A);
+sub('app/Http/Controllers/ClientController.php','public function blacklist(',<<<'A'
+public function whitelist(Client $client){$client->update(['is_blacklisted'=>false,'blacklist_reason'=>null]);return back()->with('success','Client whitelisted.');}
+ public function blacklist(
+A);
+sub('routes/web.php',<<<'A'
+->name('clients.blacklist');
+A,<<<'A'
+->name('clients.blacklist'); Route::post('/clients/{client}/whitelist',[ClientController::class,'whitelist'])->middleware('role:Admin,Manager')->name('clients.whitelist');
+A);
+sub('resources/views/clients/show.blade.php','<div class="flex justify-between mt-6 mb-3">',<<<'A'
+@if(auth()->user()->hasRole('Admin','Manager') && $client->is_blacklisted)
+<form method="POST" action="{{ route('clients.whitelist',$client) }}">@csrf <button class="green text-white px-4 py-2 rounded-lg">Whitelist client</button></form>
+@endif
+<div class="flex justify-between mt-6 mb-3">
+A);
+sub('resources/views/public-apply.blade.php','Repayment period (months)','10% interest, total is 110% of the amount, due in 30 days, 5% late penalty after 3 days grace (enter 1)');
+foreach(array_merge(glob('resources/views/*.blade.php'),glob('resources/views/*/*.blade.php')) as $f){$s=file_get_contents($f);$s=str_replace(["@yield('title','Desert Fist') | Desert Fist",'Desert Fist','DESERT FIST'],["@yield('title','Home') | {{ config('app.name') }}","{{ config('app.name') }}","{{ config('app.name') }}"],$s);file_put_contents($f,$s);}
+EOF
+RUN php /tmp/patch2.php && for f in app/Http/Controllers/*.php app/Services/*.php app/Console/Commands/*.php routes/web.php; do php -l "$f" > /dev/null || exit 1; done
 
 COPY <<'EOF' app/Http/Middleware/EnsureActive.php
 <?php
